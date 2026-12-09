@@ -1,0 +1,115 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered SemStack user account with role-based permissions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["STUDENT", "REVIEWER", "ADMIN"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "role", "createdAt"]
+    },
+    "Note": {
+      "title": "Note",
+      "description": "Academic PDF study note submission and metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uploaderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 4, "maxLength": 140 },
+        "description": { "type": "string", "minLength": 15, "maxLength": 1200 },
+        "course": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "semester": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "unit": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "fileUrl": { "type": "string", "maxLength": 512 },
+        "storagePath": { "type": "string", "maxLength": 256 },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "downloadCount": { "type": "integer" },
+        "rejectionReason": { "type": "string", "maxLength": 600 }
+      },
+      "required": [
+        "id",
+        "uploaderId",
+        "title",
+        "description",
+        "course",
+        "subject",
+        "semester",
+        "unit",
+        "fileUrl",
+        "storagePath",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "downloadCount"
+      ]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "Student bookmark linking a user to an approved note.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "noteId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "noteId", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Community report flagging an inappropriate or inaccurate note.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "noteId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "minLength": 10, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["OPEN", "RESOLVED", "DISMISSED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "noteId", "reason", "status", "createdAt"]
+    },
+    "Download": {
+      "title": "Download",
+      "description": "Download history log entry for a student.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "noteId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "downloadedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "noteId", "downloadedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user profiles and role records."
+    },
+    "/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/Note" },
+      "description": "Academic notes with moderation workflow status."
+    },
+    "/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/Bookmark" },
+      "description": "Per-user note bookmarks."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "User-submitted note reports."
+    },
+    "/downloads/{downloadId}": {
+      "schema": { "$ref": "#/entities/Download" },
+      "description": "Per-user download history records."
+    }
+  }
+}

@@ -1,0 +1,204 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isVerified()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userDoc().role == 'ADMIN';
+    }
+
+    function isReviewer() {
+      return isVerified()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && (userDoc().role == 'REVIEWER' || userDoc().role == 'ADMIN');
+    }
+
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'email', 'role', 'createdAt'])
+        && data.uid == userId
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80
+        && data.email is string && data.email.size() <= 160
+        && data.role in ['STUDENT', 'REVIEWER', 'ADMIN']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNote(data) {
+      return data.keys().hasAll([
+          'id', 'uploaderId', 'title', 'description', 'course',
+          'subject', 'semester', 'unit', 'fileUrl', 'storagePath',
+          'status', 'createdAt', 'updatedAt', 'downloadCount'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uploaderId', 'title', 'description', 'course',
+          'subject', 'semester', 'unit', 'fileUrl', 'storagePath',
+          'status', 'createdAt', 'updatedAt', 'downloadCount', 'rejectionReason'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uploaderId)
+        && data.title is string && data.title.size() >= 4 && data.title.size() <= 140
+        && data.description is string && data.description.size() >= 15 && data.description.size() <= 1200
+        && data.course is string && data.course.size() >= 2 && data.course.size() <= 100
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 100
+        && data.semester is string && data.semester.size() >= 2 && data.semester.size() <= 40
+        && data.unit is string && data.unit.size() >= 2 && data.unit.size() <= 40
+        && data.fileUrl is string && data.fileUrl.size() <= 512
+        && data.storagePath is string && data.storagePath.size() <= 256
+        && data.status in ['PENDING', 'APPROVED', 'REJECTED']
+        && data.downloadCount is int && data.downloadCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('rejectionReason' in data) || data.rejectionReason == null || (data.rejectionReason is string && data.rejectionReason.size() <= 600));
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUser(incoming(), userId)
+        && incoming().role == 'STUDENT'
+        && incoming().createdAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            request.auth.uid == userId
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /notes/{noteId} {
+      allow get: if isValidId(noteId) && (
+        existing().status == 'APPROVED'
+        || (isSignedIn() && (existing().uploaderId == request.auth.uid || isReviewer()))
+      );
+      allow list: if existing().status == 'APPROVED'
+        || (isSignedIn() && existing().uploaderId == request.auth.uid)
+        || isReviewer();
+      allow create: if isVerified()
+        && isValidId(noteId)
+        && isValidNote(incoming())
+        && incoming().id == noteId
+        && incoming().uploaderId == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().downloadCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(noteId)
+        && isValidNote(incoming())
+        && incoming().id == existing().id
+        && incoming().uploaderId == existing().uploaderId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isReviewer()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'updatedAt'])
+            && (
+              incoming().status == 'APPROVED'
+              || (incoming().status == 'REJECTED' && incoming().rejectionReason is string && incoming().rejectionReason.size() >= 10)
+            )
+          )
+          || (
+            existing().status == 'APPROVED'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['downloadCount', 'updatedAt'])
+            && incoming().downloadCount == existing().downloadCount + 1
+          )
+        );
+      allow delete: if isVerified() && isValidId(noteId) && (
+        isAdmin()
+        || (existing().uploaderId == request.auth.uid && existing().status != 'APPROVED')
+      );
+    }
+
+    match /bookmarks/{bookmarkId} {
+      allow get: if isSignedIn() && isValidId(bookmarkId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(bookmarkId)
+        && incoming().keys().hasAll(['id', 'userId', 'noteId', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'userId', 'noteId', 'createdAt'])
+        && incoming().id == bookmarkId
+        && incoming().userId == request.auth.uid
+        && isValidId(incoming().noteId)
+        && exists(/databases/$(database)/documents/notes/$(incoming().noteId))
+        && incoming().createdAt == request.time;
+      allow delete: if isSignedIn() && isValidId(bookmarkId) && existing().userId == request.auth.uid;
+    }
+
+    match /reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(reportId)
+        && incoming().keys().hasAll(['id', 'userId', 'noteId', 'reason', 'status', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'userId', 'noteId', 'reason', 'status', 'createdAt'])
+        && incoming().id == reportId
+        && incoming().userId == request.auth.uid
+        && isValidId(incoming().noteId)
+        && exists(/databases/$(database)/documents/notes/$(incoming().noteId))
+        && incoming().reason is string && incoming().reason.size() >= 10 && incoming().reason.size() <= 500
+        && incoming().status == 'OPEN'
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(reportId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+        && incoming().status in ['OPEN', 'RESOLVED', 'DISMISSED'];
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    match /downloads/{downloadId} {
+      allow get: if isSignedIn() && isValidId(downloadId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(downloadId)
+        && incoming().keys().hasAll(['id', 'userId', 'noteId', 'downloadedAt'])
+        && incoming().keys().hasOnly(['id', 'userId', 'noteId', 'downloadedAt'])
+        && incoming().id == downloadId
+        && incoming().userId == request.auth.uid
+        && isValidId(incoming().noteId)
+        && exists(/databases/$(database)/documents/notes/$(incoming().noteId))
+        && incoming().downloadedAt == request.time;
+      allow delete: if isAdmin() && isValidId(downloadId);
+    }
+  }
+}
